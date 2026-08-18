@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue';
+import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import moviesIcon from './assets/movies.png';
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
@@ -51,6 +51,16 @@ interface WatchlistDashboard {
 }
 const searchQuery = ref('');
 const searchResults = ref<any[]>([]);
+const searchFilter = ref<'all' | 'movie' | 'tv'>('all');
+const searchResultsMovies = computed(() =>
+  searchResults.value.filter((item) => (item.media_type || (item.title ? 'movie' : 'tv')) === 'movie')
+);
+const searchResultsTv = computed(() =>
+  searchResults.value.filter((item) => (item.media_type || (item.title ? 'movie' : 'tv')) === 'tv')
+);
+const setSearchFilter = (filter: 'all' | 'movie' | 'tv') => {
+  searchFilter.value = filter;
+};
 const releasedWatchlist = ref<[MediaCache, UserWatchlistItem][]>([]);
 const upcomingWatchlist = ref<[MediaCache, UserWatchlistItem][]>([]);
 const loading = ref(false);
@@ -60,6 +70,11 @@ const tvSeasons = ref<any[]>([]);
 const watchedEpisodes = ref<Set<string>>(new Set());
 const similarMedia = ref<any[]>([]);
 const similarScrollRef = ref<HTMLElement | null>(null);
+const watchedSectionRef = ref<HTMLElement | null>(null);
+const jumpToWatched = () => {
+  if (!watchedSectionRef.value) return;
+  watchedSectionRef.value.scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
 const mediaHistory = ref<any[]>([]); // Track history for back button navigation
 const scrollPositions = ref<Record<string, number>>({}); // Store scroll positions for each page
 const homePageContainerRef = ref<HTMLElement | null>(null); // Ref for home page scroll container
@@ -107,11 +122,65 @@ interface StatsData {
   total_watchlist_shows: number;
   total_watched_movies: number;
   total_watched_episodes: number;
+  total_watch_time_minutes: number;
+  total_movie_watch_time_minutes: number;
+  total_tv_watch_time_minutes: number;
 }
+const formatWatchDuration = (totalMinutes: number): string => {
+  if (totalMinutes <= 0) return '0 m';
+  const minsPerHour = 60;
+  const minsPerDay = 24 * minsPerHour;
+  const minsPerMonth = 30 * minsPerDay;
+  const months = Math.floor(totalMinutes / minsPerMonth);
+  let remaining = totalMinutes - (months * minsPerMonth);
+  const days = Math.floor(remaining / minsPerDay);
+  remaining = remaining - (days * minsPerDay);
+  const hours = Math.floor(remaining / minsPerHour);
+  const minutes = remaining - (hours * minsPerHour);
+  const parts: string[] = [];
+  if (months > 0) parts.push(`${months} mo`);
+  if (days > 0) parts.push(`${days} d`);
+  if (hours > 0) parts.push(`${hours} h`);
+  if (minutes > 0) parts.push(`${minutes} m`);
+  return parts.join(' • ');
+};
 const userLists = ref<UserList[]>([]);
 const selectedList = ref<UserList | null>(null);
 const selectedListItems = ref<ListItem[]>([]);
 const listPreviewItems = ref<Record<number, ListItem[]>>({});
+const currentMediaInListIds = ref<Set<number>>(new Set());
+const refreshCurrentMediaListMembership = async () => {
+  if (!selectedMedia.value) {
+    currentMediaInListIds.value = new Set();
+    return;
+  }
+  const mediaId = selectedMedia.value.id;
+  const inLists = new Set<number>();
+  await Promise.all(userLists.value.map(async (list) => {
+    try {
+      const items: ListItem[] = await invoke('get_list_items', { listId: list.list_id });
+      if (items.some(item => item.media_id === mediaId)) {
+        inLists.add(list.list_id);
+      }
+    } catch (e) {
+      // ignore
+    }
+  }));
+  // Also check currently opened list
+  if (selectedList.value?.list_id !== undefined && selectedListItems.value.some(i => i.media_id === mediaId)) {
+    inLists.add(selectedList.value.list_id);
+  }
+  currentMediaInListIds.value = inLists;
+};
+const openAddToListModal = async () => {
+  showAddToListModal.value = true;
+  // Ensure we have fresh lists loaded
+  if (userLists.value.length === 0) {
+    try { await loadLists(); } catch {}
+  }
+  // Now check membership fully (ignore preview slice)
+  await refreshCurrentMediaListMembership();
+};
 const showCreateListModal = ref(false);
 const showRenameListModal = ref(false);
 const showDeleteListConfirm = ref(false);
@@ -120,6 +189,78 @@ const showImportConfirm = ref(false);
 const backupStatus = ref<{ type: 'success' | 'error' | ''; message: string }>({ type: '', message: '' });
 const isExporting = ref(false);
 const isImporting = ref(false);
+const showScrollToTop = ref(false);
+const SCROLL_TO_TOP_THRESHOLD = 300;
+const getActiveScrollContainer = (): HTMLElement | null => {
+  switch (currentPage.value) {
+    case 'home':
+      return homePageContainerRef.value;
+    case 'profile':
+      return profilePageContainerRef.value;
+    case 'shows':
+      return showsPageContainerRef.value;
+    case 'lists':
+      return listsPageContainerRef.value;
+    case 'list-view':
+      return listViewPageContainerRef.value;
+    case 'discover':
+      return discoverPageContainerRef.value;
+    case 'details':
+      return document.documentElement || document.body;
+    default:
+      return document.documentElement || document.body;
+  }
+};
+const updateScrollToTopVisibility = () => {
+  const container = getActiveScrollContainer();
+  if (!container) {
+    showScrollToTop.value = false;
+    return;
+  }
+  const top = currentPage.value === 'details'
+    ? window.scrollY || document.documentElement.scrollTop || document.body.scrollTop
+    : container.scrollTop;
+  showScrollToTop.value = top > SCROLL_TO_TOP_THRESHOLD;
+};
+const scrollToTop = () => {
+  const container = getActiveScrollContainer();
+  if (!container) return;
+  if (currentPage.value === 'details') {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } else {
+    container.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+};
+const activeScrollListeners = new Map<HTMLElement, EventListener>();
+const attachScrollListeners = () => {
+  const containers = [
+    homePageContainerRef,
+    profilePageContainerRef,
+    showsPageContainerRef,
+    listsPageContainerRef,
+    listViewPageContainerRef,
+    discoverPageContainerRef,
+  ];
+  containers.forEach((refObj) => {
+    const el = refObj.value;
+    if (el && !activeScrollListeners.has(el)) {
+      const handler: EventListener = () => updateScrollToTopVisibility();
+      el.addEventListener('scroll', handler, { passive: true });
+      activeScrollListeners.set(el, handler);
+    }
+  });
+  if (!activeScrollListeners.has(window as any)) {
+    const handler: EventListener = () => updateScrollToTopVisibility();
+    window.addEventListener('scroll', handler, { passive: true });
+    activeScrollListeners.set(window as any, handler);
+  }
+};
+const detachScrollListeners = () => {
+  activeScrollListeners.forEach((handler, el) => {
+    el.removeEventListener('scroll', handler);
+  });
+  activeScrollListeners.clear();
+};
 const newListName = ref('');
 const renameListName = ref('');
 const listToRename = ref<UserList | null>(null);
@@ -258,6 +399,35 @@ const getShowStatus = (media: MediaCache, wl: UserWatchlistItem): 'not_started' 
   } catch { /* ignore */ }
   return 'watching';
 };
+// --- Progress bar helpers for TV show cards ---
+const getWatchlistEntry = (mediaId: number): [MediaCache, UserWatchlistItem] | null => {
+  const all = [...releasedWatchlist.value, ...upcomingWatchlist.value];
+  return all.find(([m]) => m.media_id === mediaId) || null;
+};
+const getTvTotalEpisodes = (media: MediaCache): number | null => {
+  if (media.media_type !== 'tv') return null;
+  try {
+    const data = JSON.parse(media.synopsis_cached_json_data || '{}');
+    const total = data.number_of_episodes;
+    if (typeof total === 'number' && total > 0) return total;
+  } catch { /* ignore */ }
+  return null;
+};
+const getTvWatchedCount = (mediaId: number): number => {
+  const entry = getWatchlistEntry(mediaId);
+  if (!entry) return 0;
+  return entry[1].watched_episode_count ?? 0;
+};
+// Returns a 0-100 progress percentage or null if total unknown/unavailable
+const getTvProgressPercent = (media: MediaCache, watchedCount?: number): number | null => {
+  if (media.media_type !== 'tv') return null;
+  const total = getTvTotalEpisodes(media);
+  if (!total || total <= 0) return null;
+  const watched = typeof watchedCount === 'number' ? watchedCount : getTvWatchedCount(media.media_id);
+  if (watched <= 0) return 0;
+  const raw = Math.min(100, Math.max(0, (watched / total) * 100));
+  return raw;
+};
 // Done TV shows: in watchlist + has watched episodes + no next episode remaining
 const showsDone = computed(() => {
   const nextIds = new Set(nextEpisodesToWatch.value.map((ep: any) => ep.media_id));
@@ -298,6 +468,12 @@ const getRandomCount = () => {
     return (num / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
   }
   return num.toString();
+};
+const getReleaseYear = (item: any): string | null => {
+  const raw = item?.release_date || item?.first_air_date;
+  if (!raw || typeof raw !== 'string') return null;
+  const year = new Date(raw).getFullYear();
+  return Number.isFinite(year) ? String(year) : null;
 };
 const fetchTrailer = async (mediaId: number, mediaType: string) => {
   try {
@@ -378,6 +554,8 @@ const restoreScrollPosition = (page: string) => {
     } else if (page === 'discover' && discoverPageContainerRef.value && scrollPositions.value['discover'] !== undefined) {
       discoverPageContainerRef.value.scrollTop = scrollPositions.value['discover'];
     }
+    attachScrollListeners();
+    updateScrollToTopVisibility();
   });
 };
 const navigateToPage = (newPage: string, resetSearch = false) => {
@@ -975,6 +1153,30 @@ const addMediaToList = async (listId: number) => {
     console.error('Add to list error:', error);
   }
 };
+const toggleMediaInList = async (listId: number) => {
+  if (!selectedMedia.value) return;
+  const isInList = currentMediaInListIds.value.has(listId);
+  try {
+    if (isInList) {
+      await invoke('remove_from_list', { listId, mediaId: selectedMedia.value.id });
+      // Immediate optimistic update
+      const next = new Set(currentMediaInListIds.value);
+      next.delete(listId);
+      currentMediaInListIds.value = next;
+    } else {
+      await invoke('add_to_list', { listId, mediaId: selectedMedia.value.id, mediaType: selectedMedia.value.media_type });
+      // Immediate optimistic update
+      const next = new Set(currentMediaInListIds.value);
+      next.add(listId);
+      currentMediaInListIds.value = next;
+    }
+    await loadLists();
+  } catch (error) {
+    console.error('Toggle media in list error:', error);
+  }
+};
+const mediaInListIds = computed(() => currentMediaInListIds.value);
+const isCurrentMediaInAnyList = computed(() => mediaInListIds.value.size > 0);
 const removeMediaFromList = async (mediaId: number) => {
   if (!selectedList.value) return;
   try {
@@ -1150,6 +1352,14 @@ const handleKeyDown = (event: KeyboardEvent) => {
     }
   }
 };
+// When selected media or available user lists change, refresh full membership check (not just preview slice)
+watch(
+  [selectedMedia, () => userLists.value.length],
+  () => {
+    refreshCurrentMediaListMembership();
+  },
+  { immediate: false }
+);
 onMounted(async () => {
   await checkTmdbSession();
   await loadDashboard();
@@ -1166,10 +1376,20 @@ onMounted(async () => {
   }
   // Add keyboard event listener
   window.addEventListener('keydown', handleKeyDown);
+  nextTick(() => {
+    attachScrollListeners();
+    updateScrollToTopVisibility();
+  });
+  const initialCheck = setInterval(() => {
+    attachScrollListeners();
+    updateScrollToTopVisibility();
+  }, 500);
+  setTimeout(() => clearInterval(initialCheck), 5000);
 });
 onUnmounted(() => {
   // Cleanup keyboard event listener
   window.removeEventListener('keydown', handleKeyDown);
+  detachScrollListeners();
 });
 </script>
 <template>
@@ -1217,6 +1437,7 @@ onUnmounted(() => {
     </div> -->
     <!-- KeepAlive to preserve page state and scroll -->
     <KeepAlive>
+    <div :key="currentPage">
     <!-- Home Page -->
     <div
       v-if="currentPage === 'home'"
@@ -1224,7 +1445,7 @@ onUnmounted(() => {
       class="h-screen overflow-y-auto pb-24"
     >
       <!-- Tabs -->
-      <div class="flex justify-around items-center mb-6 border-b-2 border-gray-200 pt-5">
+      <div class="flex justify-around items-center mb-6 border-b-2 border-gray-200 pt-5 relative">
         <button
           @click="activeTab = 'upcoming'"
           class="pb-2 px-6 text-xl font-bold transition-colors"
@@ -1239,27 +1460,48 @@ onUnmounted(() => {
         >
           Watchlist
         </button>
+        <button
+          v-if="activeTab === 'unwatched' && groupedWatchedMovies.length > 0"
+          @click="jumpToWatched"
+          aria-label="Jump to Watched section"
+          class="absolute top-20 right-4 z-10 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-yellow-400 hover:bg-yellow-500 text-black font-semibold text-xs shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200"
+        >
+          <span>Jump to Watched</span>
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 14l-7 7m0 0l-7-7m7 7V3"/>
+          </svg>
+        </button>
       </div>
       <!-- Upcoming Tab Content -->
       <div v-if="activeTab === 'upcoming'">
         <div v-if="upcomingWatchlist.length > 0" class="grid grid-cols-10 gap-2">
           <div
-            v-for="[media, _] in upcomingWatchlist"
+            v-for="[media] in upcomingWatchlist"
             :key="media.media_id"
             class="flex flex-col items-center cursor-pointer hover:opacity-80 relative"
             @click="openMediaDetails(media)"
           >
-            <div class="relative w-full">
+            <div class="relative w-full rounded-lg overflow-hidden">
               <img
                 :src="media.poster_path ? `https://image.tmdb.org/t/p/w185${media.poster_path}` : 'https://via.placeholder.com/200x300?text=No+Image'"
                 :alt="media.title"
-                class="w-full aspect-[2/3] object-cover rounded-lg"
+                class="w-full aspect-[2/3] object-cover"
               />
               <div class="absolute bottom-2 left-2 bg-black/70 text-white px-2 py-1 rounded-md">
                 <span class="text-lg font-bold">{{ getDaysUntilRelease(media.release_date) }}</span>
               <br>
                 <span class="text-lg ">days</span>
               </div>
+            </div>
+            <!-- TV Show Progress Bar -->
+            <div
+              v-if="media.media_type === 'tv' && getTvProgressPercent(media) !== null"
+              class="w-full h-1.5 bg-neutral-800 rounded-b-lg overflow-hidden"
+            >
+              <div
+                class="h-full bg-yellow-400 transition-all duration-200"
+                :style="{ width: `${getTvProgressPercent(media)}%` }"
+              ></div>
             </div>
           </div>
         </div>
@@ -1289,7 +1531,7 @@ onUnmounted(() => {
         </div>
         <p v-else-if="groupedWatchedMovies.length === 0" class="text-gray-400 text-center mb-8">No unwatched items yet.</p>
         <!-- Watched section -->
-        <div v-if="groupedWatchedMovies.length > 0">
+        <div v-if="groupedWatchedMovies.length > 0" ref="watchedSectionRef">
           <h2 class="text-xl font-bold mb-4 border-b-2 border-gray-200 pb-2 text-center">Watched</h2>
           <div v-for="bucket in groupedWatchedMovies" :key="bucket.label" class="mb-8">
             <h3 class="text-lg font-bold mb-4 border-b-2 border-gray-200 pb-2">{{ bucket.label }}</h3>
@@ -1344,7 +1586,27 @@ onUnmounted(() => {
               class="flex flex-col items-center cursor-pointer relative"
               @click="openMediaDetails({ id: ep.media_id, media_type: 'tv', title: ep.title, poster_path: ep.poster_path }, 'tv')"
             >
+              <template v-if="getWatchlistEntry(ep.media_id)">
+                <div class="relative w-full rounded-lg overflow-hidden">
+                  <img
+                    :src="ep.poster_path ? `https://image.tmdb.org/t/p/w185${ep.poster_path}` : 'https://via.placeholder.com/200x300?text=No+Image'"
+                    :alt="ep.title"
+                    class="w-full aspect-[2/3] object-cover"
+                  />
+                </div>
+                <!-- TV Show Progress Bar -->
+                <div
+                  v-if="getTvProgressPercent((getWatchlistEntry(ep.media_id) as [any, any])[0]) !== null"
+                  class="w-full h-1.5 bg-neutral-800 rounded-b-lg overflow-hidden"
+                >
+                  <div
+                    class="h-full bg-yellow-400 transition-all duration-200"
+                    :style="{ width: `${getTvProgressPercent((getWatchlistEntry(ep.media_id) as [any, any])[0])}%` }"
+                  ></div>
+                </div>
+              </template>
               <img
+                v-else
                 :src="ep.poster_path ? `https://image.tmdb.org/t/p/w185${ep.poster_path}` : 'https://via.placeholder.com/200x300?text=No+Image'"
                 :alt="ep.title"
                 class="w-full aspect-[2/3] object-cover rounded-lg"
@@ -1363,7 +1625,27 @@ onUnmounted(() => {
               class="flex flex-col items-center cursor-pointer relative"
               @click="openMediaDetails({ id: ep.media_id, media_type: 'tv', title: ep.title, poster_path: ep.poster_path }, 'tv')"
             >
+              <template v-if="getWatchlistEntry(ep.media_id)">
+                <div class="relative w-full rounded-lg overflow-hidden">
+                  <img
+                    :src="ep.poster_path ? `https://image.tmdb.org/t/p/w185${ep.poster_path}` : 'https://via.placeholder.com/200x300?text=No+Image'"
+                    :alt="ep.title"
+                    class="w-full aspect-[2/3] object-cover"
+                  />
+                </div>
+                <!-- TV Show Progress Bar -->
+                <div
+                  v-if="getTvProgressPercent((getWatchlistEntry(ep.media_id) as [any, any])[0]) !== null"
+                  class="w-full h-1.5 bg-neutral-800 rounded-b-lg overflow-hidden"
+                >
+                  <div
+                    class="h-full bg-yellow-400 transition-all duration-200"
+                    :style="{ width: `${getTvProgressPercent((getWatchlistEntry(ep.media_id) as [any, any])[0])}%` }"
+                  ></div>
+                </div>
+              </template>
               <img
+                v-else
                 :src="ep.poster_path ? `https://image.tmdb.org/t/p/w185${ep.poster_path}` : 'https://via.placeholder.com/200x300?text=No+Image'"
                 :alt="ep.title"
                 class="w-full aspect-[2/3] object-cover rounded-lg"
@@ -1385,20 +1667,30 @@ onUnmounted(() => {
               class="flex flex-col items-center cursor-pointer relative"
               @click="openMediaDetails(media, 'tv')"
             >
-              <div class="relative w-full">
+              <div class="relative w-full rounded-lg overflow-hidden">
                 <img
                   :src="media.poster_path ? `https://image.tmdb.org/t/p/w185${media.poster_path}` : 'https://via.placeholder.com/200x300?text=No+Image'"
                   :alt="media.title"
-                  class="w-full aspect-[2/3] object-cover rounded-lg"
+                  class="w-full aspect-[2/3] object-cover"
                 />
                 <!-- Green checkmark overlay -->
-                <div class="absolute inset-0 bg-green-500/20 rounded-lg flex items-center justify-center">
+                <div class="absolute inset-0 bg-green-500/20 flex items-center justify-center">
                   <div class="w-7 h-7 bg-green-500 rounded-full flex items-center justify-center shadow-lg">
                     <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/>
                     </svg>
                   </div>
                 </div>
+              </div>
+              <!-- TV Show Progress Bar (always 100% since done) -->
+              <div
+                v-if="getTvProgressPercent(media) !== null"
+                class="w-full h-1.5 bg-neutral-800 rounded-b-lg overflow-hidden"
+              >
+                <div
+                  class="h-full bg-yellow-400 transition-all duration-200"
+                  :style="{ width: `${getTvProgressPercent(media)}%` }"
+                ></div>
               </div>
             </div>
           </div>
@@ -1413,18 +1705,44 @@ onUnmounted(() => {
             class="flex flex-col items-center cursor-pointer relative"
             @click="openMediaDetails({ id: ep.media_id, media_type: 'tv', title: ep.title }, 'tv')"
           >
-            <div class="relative w-full">
-              <img
-                :src="ep.still_path ? `https://image.tmdb.org/t/p/w185${ep.still_path}` : (ep.poster_path ? `https://image.tmdb.org/t/p/w185${ep.poster_path}` : 'https://via.placeholder.com/200x300?text=No+Image')"
-                :alt="ep.episode_name"
-                class="w-full aspect-[2/3] object-cover rounded-lg"
-              />
-              <div class="absolute bottom-2 left-2 bg-black/70 text-white px-2 py-1 rounded-md">
-                <span class="text-lg font-bold">{{ ep.days_until }}</span>
-              <br>
-                <span class="text-lg ">days</span>
+            <template v-if="getWatchlistEntry(ep.media_id)">
+              <div class="relative w-full rounded-lg overflow-hidden">
+                <img
+                  :src="ep.still_path ? `https://image.tmdb.org/t/p/w185${ep.still_path}` : (ep.poster_path ? `https://image.tmdb.org/t/p/w185${ep.poster_path}` : 'https://via.placeholder.com/200x300?text=No+Image')"
+                  :alt="ep.episode_name"
+                  class="w-full aspect-[2/3] object-cover"
+                />
+                <div class="absolute bottom-2 left-2 bg-black/70 text-white px-2 py-1 rounded-md">
+                  <span class="text-lg font-bold">{{ ep.days_until }}</span>
+                <br>
+                  <span class="text-lg ">days</span>
+                </div>
               </div>
-            </div>
+              <!-- TV Show Progress Bar -->
+              <div
+                v-if="getTvProgressPercent((getWatchlistEntry(ep.media_id) as [any, any])[0]) !== null"
+                class="w-full h-1.5 bg-neutral-800 rounded-b-lg overflow-hidden"
+              >
+                <div
+                  class="h-full bg-yellow-400 transition-all duration-200"
+                  :style="{ width: `${getTvProgressPercent((getWatchlistEntry(ep.media_id) as [any, any])[0])}%` }"
+                ></div>
+              </div>
+            </template>
+            <template v-else>
+              <div class="relative w-full">
+                <img
+                  :src="ep.still_path ? `https://image.tmdb.org/t/p/w185${ep.still_path}` : (ep.poster_path ? `https://image.tmdb.org/t/p/w185${ep.poster_path}` : 'https://via.placeholder.com/200x300?text=No+Image')"
+                  :alt="ep.episode_name"
+                  class="w-full aspect-[2/3] object-cover rounded-lg"
+                />
+                <div class="absolute bottom-2 left-2 bg-black/70 text-white px-2 py-1 rounded-md">
+                  <span class="text-lg font-bold">{{ ep.days_until }}</span>
+                <br>
+                  <span class="text-lg ">days</span>
+                </div>
+              </div>
+            </template>
             <p class="text-xs text-gray-600 mt-1 text-center line-clamp-2">{{ ep.title }}</p>
             <p class="text-xs text-gray-500 text-center">S{{ ep.season_number }} E{{ ep.episode_number }}</p>
           </div>
@@ -1438,8 +1756,9 @@ onUnmounted(() => {
       ref="discoverPageContainerRef"
       class="h-screen overflow-y-auto pb-24"
     >
-      <div class="mb-6">
-        <div class="flex gap-4 items-center pt-5">
+      <!-- Sticky Top Search Container -->
+      <div class="sticky top-0 z-40 bg-[#F6F6F6]/95 backdrop-blur-md px-6 pb-4 pt-5 border-b border-gray-200/50">
+        <div class="flex gap-4 items-center">
           <div class="flex-1 relative">
             <!-- Search Icon on Left -->
             <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1480,54 +1799,196 @@ onUnmounted(() => {
             Cancel
           </button>
         </div>
-      </div>
-      <div v-if="searchResults.length > 0" class="space-y-3">
-        <div
-          v-for="item in searchResults"
-          :key="item.id"
-          class="flex items-center gap-4 cursor-pointer hover:bg-gray-50 p-4"
-          @click="openMediaDetails(item)"
-        >
-          <img
-            :src="item.poster_path ? `https://image.tmdb.org/t/p/w92${item.poster_path}` : 'https://via.placeholder.com/100x150?text=No+Image'"
-            :alt="item.title || item.name"
-            class="w-16 aspect-[2/3] object-cover rounded"
-            @error="console.log('Image load error:', item.poster_path, $event)"
-          />
-          <div class="flex-1 pl-4">
-            <div class="flex items-center gap-2">
-              <h3 class="font-semibold text-lg">{{ item.title || item.name }}</h3>
-            </div>
-            <div class="flex items-center gap-2">
-              <img :src="moviesIcon" alt="Movie icon" class="w-5 h-5" />
-              <p class="text-sm text-black">{{ item.randomCount }} added this show</p>
-              <p
-                class="text-xl font-bold"
-                :class="(item.media_type || (item.title ? 'movie' : 'tv')) === 'movie' ? 'text-red-600' : 'text-green-600'"
-              >
-                {{ item.media_type ? (item.media_type === 'movie' ? 'Movie' : 'TV Show') : (item.title ? 'Movie' : 'TV Show') }}
-              </p>
-            </div>
-          </div>
+        <!-- Sticky Filter Tabs -->
+        <div v-if="searchResults.length > 0" class="mt-5 flex items-center gap-2 flex-wrap">
           <button
-            v-if="!watchlistMediaIds.has(item.id)"
-            @click.stop="addToWatchlist(item.id, item.media_type || (item.title ? 'movie' : 'tv'))"
-            class="w-12 h-12 flex items-center justify-center bg-white border-2 border-gray-400 rounded-lg hover:bg-gray-100"
+            @click="setSearchFilter('all')"
+            class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-semibold transition-all duration-200"
+            :class="searchFilter === 'all' ? 'bg-gray-900 text-white shadow hover:bg-black' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'"
           >
-            <svg class="w-6 h-6 text-gray-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <line x1="12" y1="5" x2="12" y2="19" stroke-width="2"/>
-              <line x1="5" y1="12" x2="19" y2="12" stroke-width="2"/>
-            </svg>
+            <span>All</span>
+            <span class="text-xs px-1.5 py-0.5 rounded-full" :class="searchFilter === 'all' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-600'">{{ searchResults.length }}</span>
           </button>
-          <div
-            v-else
-            class="w-12 h-12 flex items-center justify-center bg-yellow-400 rounded-lg text-black"
-            title="Already in watchlist"
+          <button
+            @click="setSearchFilter('movie')"
+            class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-semibold transition-all duration-200"
+            :class="searchFilter === 'movie' ? 'bg-red-600 text-white shadow hover:bg-red-700' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'"
           >
-            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <polyline points="20 6 9 17 4 12" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></polyline>
-            </svg>
-          </div>
+            <span>Movies</span>
+            <span class="text-xs px-1.5 py-0.5 rounded-full" :class="searchFilter === 'movie' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-600'">{{ searchResultsMovies.length }}</span>
+          </button>
+          <button
+            @click="setSearchFilter('tv')"
+            class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-semibold transition-all duration-200"
+            :class="searchFilter === 'tv' ? 'bg-green-600 text-white shadow hover:bg-green-700' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'"
+          >
+            <span>TV Shows</span>
+            <span class="text-xs px-1.5 py-0.5 rounded-full" :class="searchFilter === 'tv' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-600'">{{ searchResultsTv.length }}</span>
+          </button>
+        </div>
+      </div>
+      <!-- Search Results -->
+      <div v-if="searchResults.length > 0" class="px-6 mt-4">
+        <div class="space-y-3">
+          <template v-if="searchFilter === 'all'">
+            <section v-if="searchResultsMovies.length > 0" class="mb-10">
+              <h3 class="text-lg font-bold text-red-600 mb-4 border-b-2 border-gray-200 pb-2 flex items-center gap-2">
+                <span>Movies</span>
+                <span class="text-xs bg-red-50 text-red-600 px-2 py-0.5 rounded-full border border-red-100">{{ searchResultsMovies.length }}</span>
+              </h3>
+              <div class="space-y-3">
+                <div
+                  v-for="item in searchResultsMovies"
+                  :key="item.id"
+                  class="flex items-center gap-4 cursor-pointer hover:bg-gray-50 p-4"
+                  @click="openMediaDetails(item)"
+                >
+                  <img
+                    :src="item.poster_path ? `https://image.tmdb.org/t/p/w92${item.poster_path}` : 'https://via.placeholder.com/100x150?text=No+Image'"
+                    :alt="item.title || item.name"
+                    class="w-16 aspect-[2/3] object-cover rounded"
+                    @error="console.log('Image load error:', item.poster_path, $event)"
+                  />
+                  <div class="flex-1 pl-4">
+                    <div class="flex items-center gap-2">
+                      <h3 class="font-semibold text-lg">{{ item.title || item.name }}<span v-if="getReleaseYear(item)" class="text-gray-500 font-medium"> ({{ getReleaseYear(item) }})</span></h3>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <img :src="moviesIcon" alt="Movie icon" class="w-5 h-5" />
+                      <p class="text-sm text-black">{{ item.randomCount }} added this movie</p>
+                      <p
+                        class="text-xl font-bold text-red-600"
+                      >
+                        Movie
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    v-if="!watchlistMediaIds.has(item.id)"
+                    @click.stop="addToWatchlist(item.id, item.media_type || (item.title ? 'movie' : 'tv'))"
+                    class="w-12 h-12 flex items-center justify-center bg-white border-2 border-gray-400 rounded-lg hover:bg-gray-100"
+                  >
+                    <svg class="w-6 h-6 text-gray-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <line x1="12" y1="5" x2="12" y2="19" stroke-width="2"/>
+                      <line x1="5" y1="12" x2="19" y2="12" stroke-width="2"/>
+                    </svg>
+                  </button>
+                  <div
+                    v-else
+                    class="w-12 h-12 flex items-center justify-center bg-yellow-400 rounded-lg text-black"
+                    title="Already in watchlist"
+                  >
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <polyline points="20 6 9 17 4 12" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></polyline>
+                    </svg>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section v-if="searchResultsTv.length > 0">
+              <h3 class="text-lg font-bold text-green-600 mb-4 border-b-2 border-gray-200 pb-2 flex items-center gap-2">
+                <span>TV Shows</span>
+                <span class="text-xs bg-green-50 text-green-600 px-2 py-0.5 rounded-full border border-green-100">{{ searchResultsTv.length }}</span>
+              </h3>
+              <div class="space-y-3">
+                <div
+                  v-for="item in searchResultsTv"
+                  :key="item.id"
+                  class="flex items-center gap-4 cursor-pointer hover:bg-gray-50 p-4"
+                  @click="openMediaDetails(item)"
+                >
+                  <img
+                    :src="item.poster_path ? `https://image.tmdb.org/t/p/w92${item.poster_path}` : 'https://via.placeholder.com/100x150?text=No+Image'"
+                    :alt="item.title || item.name"
+                    class="w-16 aspect-[2/3] object-cover rounded"
+                    @error="console.log('Image load error:', item.poster_path, $event)"
+                  />
+                  <div class="flex-1 pl-4">
+                    <div class="flex items-center gap-2">
+                      <h3 class="font-semibold text-lg">{{ item.title || item.name }}<span v-if="getReleaseYear(item)" class="text-gray-500 font-medium"> ({{ getReleaseYear(item) }})</span></h3>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <img :src="moviesIcon" alt="Movie icon" class="w-5 h-5" />
+                      <p class="text-sm text-black">{{ item.randomCount }} added this show</p>
+                      <p
+                        class="text-xl font-bold text-green-600"
+                      >
+                        TV Show
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    v-if="!watchlistMediaIds.has(item.id)"
+                    @click.stop="addToWatchlist(item.id, item.media_type || (item.title ? 'movie' : 'tv'))"
+                    class="w-12 h-12 flex items-center justify-center bg-white border-2 border-gray-400 rounded-lg hover:bg-gray-100"
+                  >
+                    <svg class="w-6 h-6 text-gray-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <line x1="12" y1="5" x2="12" y2="19" stroke-width="2"/>
+                      <line x1="5" y1="12" x2="19" y2="12" stroke-width="2"/>
+                    </svg>
+                  </button>
+                  <div
+                    v-else
+                    class="w-12 h-12 flex items-center justify-center bg-yellow-400 rounded-lg text-black"
+                    title="Already in watchlist"
+                  >
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <polyline points="20 6 9 17 4 12" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></polyline>
+                    </svg>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </template>
+          <template v-else>
+            <div
+              v-for="item in (searchFilter === 'movie' ? searchResultsMovies : searchResultsTv)"
+              :key="item.id"
+              class="flex items-center gap-4 cursor-pointer hover:bg-gray-50 p-4"
+              @click="openMediaDetails(item)"
+            >
+              <img
+                :src="item.poster_path ? `https://image.tmdb.org/t/p/w92${item.poster_path}` : 'https://via.placeholder.com/100x150?text=No+Image'"
+                :alt="item.title || item.name"
+                class="w-16 aspect-[2/3] object-cover rounded"
+                @error="console.log('Image load error:', item.poster_path, $event)"
+              />
+              <div class="flex-1 pl-4">
+                <div class="flex items-center gap-2">
+                  <h3 class="font-semibold text-lg">{{ item.title || item.name }}<span v-if="getReleaseYear(item)" class="text-gray-500 font-medium"> ({{ getReleaseYear(item) }})</span></h3>
+                </div>
+                <div class="flex items-center gap-2">
+                  <img :src="moviesIcon" alt="Movie icon" class="w-5 h-5" />
+                  <p class="text-sm text-black">{{ item.randomCount }} added this {{ searchFilter === 'movie' ? 'movie' : 'show' }}</p>
+                  <p
+                    class="text-xl font-bold"
+                    :class="searchFilter === 'movie' ? 'text-red-600' : 'text-green-600'"
+                  >
+                    {{ searchFilter === 'movie' ? 'Movie' : 'TV Show' }}
+                  </p>
+                </div>
+              </div>
+              <button
+                v-if="!watchlistMediaIds.has(item.id)"
+                @click.stop="addToWatchlist(item.id, item.media_type || (item.title ? 'movie' : 'tv'))"
+                class="w-12 h-12 flex items-center justify-center bg-white border-2 border-gray-400 rounded-lg hover:bg-gray-100"
+              >
+                <svg class="w-6 h-6 text-gray-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <line x1="12" y1="5" x2="12" y2="19" stroke-width="2"/>
+                  <line x1="5" y1="12" x2="19" y2="12" stroke-width="2"/>
+                </svg>
+              </button>
+              <div
+                v-else
+                class="w-12 h-12 flex items-center justify-center bg-yellow-400 rounded-lg text-black"
+                title="Already in watchlist"
+              >
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <polyline points="20 6 9 17 4 12" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></polyline>
+                </svg>
+              </div>
+            </div>
+          </template>
         </div>
       </div>
     </div>
@@ -1560,10 +2021,12 @@ onUnmounted(() => {
         </button>
         <!-- Add to List Button -->
         <button
-          @click.stop="showAddToListModal = true"
-          class="absolute top-20 right-16 flex items-center justify-center w-10 h-10 rounded-full bg-black/30 text-white"
+          @click.stop="openAddToListModal()"
+          class="absolute top-20 right-16 flex items-center justify-center w-10 h-10 rounded-full transition-colors"
+          :class="isCurrentMediaInAnyList ? 'bg-yellow-400 text-black shadow-lg' : 'bg-black/30 text-white'"
+          :title="isCurrentMediaInAnyList ? 'Added to lists' : 'Add to list'"
         >
-          <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg class="w-6 h-6" :fill="isCurrentMediaInAnyList ? 'currentColor' : 'none'" stroke="currentColor" viewBox="0 0 24 24">
             <rect x="3" y="4" width="18" height="18" rx="2" ry="2" stroke-width="2"/>
             <line x1="16" y1="2" x2="16" y2="6" stroke-width="2"/>
             <line x1="8" y1="2" x2="8" y2="6" stroke-width="2"/>
@@ -2113,6 +2576,27 @@ onUnmounted(() => {
             <h2 class="text-xl font-bold">Stats</h2>
           </div>
           <div class="grid grid-cols-2 gap-3">
+            <!-- Total Watch Time Card (full width) -->
+            <div class="col-span-2 border border-gray-200 rounded-lg p-4 bg-white">
+              <div class="flex items-center gap-2 mb-3 text-sm text-gray-600">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <circle cx="12" cy="12" r="9" stroke-width="2"/>
+                  <polyline points="12 7 12 12 16 14" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+                <span>Total Watch Time</span>
+              </div>
+              <p class="text-2xl font-bold mb-3">{{ formatWatchDuration(stats?.total_watch_time_minutes || 0) }}</p>
+              <div class="flex items-center gap-3 text-xs text-gray-500">
+                <div class="flex items-center gap-1">
+                  <span class="w-2 h-2 rounded-full bg-red-500 inline-block"></span>
+                  <span>Movies: {{ formatWatchDuration(stats?.total_movie_watch_time_minutes || 0) }}</span>
+                </div>
+                <div class="flex items-center gap-1">
+                  <span class="w-2 h-2 rounded-full bg-green-500 inline-block"></span>
+                  <span>TV: {{ formatWatchDuration(stats?.total_tv_watch_time_minutes || 0) }}</span>
+                </div>
+              </div>
+            </div>
             <div class="border border-gray-200 rounded-lg p-3 bg-white">
               <div class="flex items-center gap-2 mb-3 text-sm text-gray-600">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -2165,8 +2649,8 @@ onUnmounted(() => {
               </svg>
             </div>
             <div>
-              <h2 class="text-xl font-bold text-gray-800">النسخ الاحتياطي والبيانات</h2>
-              <p class="text-xs text-gray-500">حفظ واستعادة قوائم المشاهدة والمفضلة الخاصة بك</p>
+              <h2 class="text-xl font-bold text-gray-800">Backup & Data</h2>
+              <p class="text-xs text-gray-500">Save and restore your watchlist and favorites</p>
             </div>
           </div>
           <div class="grid grid-cols-2 gap-4">
@@ -2183,8 +2667,8 @@ onUnmounted(() => {
               <svg v-else class="w-8 h-8 text-blue-600 group-hover:scale-110 transition-transform mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
               </svg>
-              <span class="font-semibold text-sm text-blue-900">تصدير البيانات (Export)</span>
-              <span class="text-[10px] text-blue-500 mt-1">حفظ النسخة الاحتياطية كملف</span>
+              <span class="font-semibold text-sm text-blue-900">Export Data</span>
+              <span class="text-[10px] text-blue-500 mt-1">Save backup to file</span>
             </button>
             <button
               type="button"
@@ -2199,8 +2683,8 @@ onUnmounted(() => {
               <svg v-else class="w-8 h-8 text-yellow-600 group-hover:scale-110 transition-transform mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
               </svg>
-              <span class="font-semibold text-sm text-yellow-900">استيراد البيانات (Import)</span>
-              <span class="text-[10px] text-yellow-600 mt-1">استعادة البيانات من ملف</span>
+              <span class="font-semibold text-sm text-yellow-900">Import Data</span>
+              <span class="text-[10px] text-yellow-600 mt-1">Restore data from file</span>
             </button>
           </div>
           <!-- Status Messages -->
@@ -2215,7 +2699,7 @@ onUnmounted(() => {
     @click="currentPage = 'lists'"
     class="w-full flex flex-col justify-between p-4 bg-white border border-gray-200 rounded-3xl hover:bg-gray-50 hover:border-blue-300 transition-all duration-200 cursor-pointer text-left h-64 shadow-sm group"
   >
-    <!-- الجزء العلوي: العنوان والسهم -->
+    <!-- Top section: title and arrow -->
     <div class="w-full flex items-center justify-between">
       <h2 class="text-xl font-bold text-gray-800 group-hover:text-blue-600 transition-colors">
         Lists
@@ -2224,9 +2708,9 @@ onUnmounted(() => {
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
       </svg>
     </div>
-    <!-- الجزء السفلي: مستطيل داخلي كـ Placeholder أو مساحة مخصصة للـ Preview -->
+    <!-- Bottom section: preview placeholder area -->
     <div class="w-full flex-1 mt-4 bg-gray-50 rounded-2xl border border-dashed border-gray-200 flex items-center justify-center text-gray-400 text-sm">
-      <!-- لو حابب تحط داتا مستقبلاً هتكون هنا، حالياً مجرد مساحة للمظهر الرأسي -->
+      <!-- You can put preview data here in the future, currently just visual space -->
       <span>No items yet</span>
     </div>
   </button>
@@ -2458,6 +2942,8 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+    </div>
+    </KeepAlive>
     <!-- Create List Modal -->
     <div v-if="showCreateListModal" class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
       <div class="bg-white rounded-lg p-6 max-w-sm w-full">
@@ -2506,24 +2992,74 @@ onUnmounted(() => {
       </div>
     </div>
     <!-- Add to List Modal (from details page) -->
-    <div v-if="showAddToListModal" class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <div class="bg-white rounded-lg p-6 max-w-sm w-full max-h-[80vh] overflow-y-auto">
-        <h3 class="text-lg font-bold mb-4">Add to List</h3>
+    <div v-if="showAddToListModal" class="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+      <div class="bg-neutral-900 border border-neutral-800 rounded-xl p-6 max-w-sm w-full max-h-[80vh] overflow-y-auto shadow-2xl">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="text-xl font-bold text-white">Add to List</h3>
+          <button @click="showAddToListModal = false" class="w-8 h-8 rounded-full flex items-center justify-center text-gray-400 hover:text-white hover:bg-white/10 transition-colors">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <line x1="18" y1="6" x2="6" y2="18" stroke-width="2"/>
+              <line x1="6" y1="6" x2="18" y2="18" stroke-width="2"/>
+            </svg>
+          </button>
+        </div>
+        <div v-if="isCurrentMediaInAnyList" class="mb-4 px-3 py-2 rounded-lg border border-yellow-400/30 bg-yellow-400/10 text-yellow-300 text-sm flex items-center gap-2">
+          <svg class="w-4 h-4 flex-shrink-0" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
+          </svg>
+          <span>In {{ mediaInListIds.size }} of your list{{ mediaInListIds.size === 1 ? '' : 's' }}</span>
+        </div>
         <div v-if="userLists.length > 0" class="space-y-2 mb-4">
           <button
             v-for="list in userLists"
             :key="list.list_id"
-            @click="addMediaToList(list.list_id)"
-            class="w-full text-left p-3 rounded-lg border border-gray-200 hover:bg-gray-50 transition-colors"
+            @click="toggleMediaInList(list.list_id)"
+            class="w-full text-left p-4 rounded-xl border-2 transition-all duration-200 flex items-center justify-between gap-3"
+            :class="mediaInListIds.has(list.list_id)
+              ? 'border-yellow-400 bg-yellow-400/10 text-yellow-300 hover:bg-yellow-400/20'
+              : 'border-neutral-700 bg-neutral-800/50 text-white hover:border-neutral-500 hover:bg-neutral-800'"
           >
-            <p class="font-semibold">{{ list.name }}</p>
-            <p class="text-xs text-gray-500">{{ list.item_count }} items</p>
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-2">
+                <p class="font-semibold truncate">{{ list.name }}</p>
+                <span
+                  v-if="mediaInListIds.has(list.list_id)"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold bg-yellow-400 text-black"
+                >
+                  <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
+                  </svg>
+                  In List
+                </span>
+              </div>
+              <p class="text-xs mt-1" :class="mediaInListIds.has(list.list_id) ? 'text-yellow-200/70' : 'text-gray-400'">{{ list.item_count }} items</p>
+            </div>
+            <div
+              class="flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center border-2"
+              :class="mediaInListIds.has(list.list_id)
+                ? 'border-yellow-400 bg-yellow-400 text-black'
+                : 'border-neutral-600 bg-neutral-900 text-neutral-500'"
+            >
+              <svg v-if="mediaInListIds.has(list.list_id)" class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
+              </svg>
+              <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <line x1="12" y1="5" x2="12" y2="19" stroke-width="2.5"/>
+                <line x1="5" y1="12" x2="19" y2="12" stroke-width="2.5"/>
+              </svg>
+            </div>
           </button>
         </div>
-        <div v-else class="text-center text-gray-400 py-4 mb-4">
+        <div v-else class="text-center text-gray-400 py-6 mb-4">
+          <svg class="w-12 h-12 mx-auto mb-3 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <rect x="3" y="4" width="18" height="18" rx="2" ry="2" stroke-width="1.5"/>
+            <line x1="16" y1="2" x2="16" y2="6" stroke-width="1.5"/>
+            <line x1="8" y1="2" x2="8" y2="6" stroke-width="1.5"/>
+            <line x1="3" y1="10" x2="21" y2="10" stroke-width="1.5"/>
+          </svg>
           <p>No lists yet. Create one from your profile.</p>
         </div>
-        <button @click="showAddToListModal = false" class="w-full bg-gray-200 hover:bg-gray-300 text-black font-semibold py-3 rounded-lg">Cancel</button>
+        <button @click="showAddToListModal = false" class="w-full bg-neutral-800 hover:bg-neutral-700 text-white font-semibold py-3 rounded-xl border border-neutral-700 transition-colors">Cancel</button>
       </div>
     </div>
     <!-- Fixed Bottom Navigation -->
@@ -2589,33 +3125,43 @@ onUnmounted(() => {
         <span class="text-xs font-medium">Profile</span>
       </button>
       </div>
-    </KeepAlive>
     </template>
     <!-- Import Backup Confirmation Modal -->
     <div v-if="showImportConfirm" class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
       <div class="bg-white rounded-lg p-6 max-w-sm w-full">
-        <h3 class="text-lg font-bold mb-4 text-yellow-600">استيراد قاعدة البيانات؟</h3>
+        <h3 class="text-lg font-bold mb-4 text-yellow-600">Import Database?</h3>
         <p class="text-gray-600 text-sm mb-6 leading-relaxed">
-          هل أنت متأكد من رغبتك في استيراد قاعدة البيانات؟
+          Are you sure you want to import the database backup?
           <br/>
-          <span class="text-red-500 font-bold">تحذير:</span> هذا سيقوم باستبدال وحذف جميع بيانات المشاهدة والمفضلة الحالية! لا يمكن التراجع عن هذا الإجراء.
+          <span class="text-red-500 font-bold">Warning:</span> This will replace and delete ALL current watchlist and favorites data! This action cannot be undone.
         </p>
         <div class="flex gap-3">
           <button
             @click="showImportConfirm = false"
             class="flex-1 bg-gray-200 hover:bg-gray-300 text-black font-semibold py-3 rounded-lg cursor-pointer text-sm"
           >
-            إلغاء
+            Cancel
           </button>
           <button
             @click="handleImportBackup"
             class="flex-1 bg-yellow-500 hover:bg-yellow-600 text-black font-semibold py-3 rounded-lg cursor-pointer text-sm"
           >
-            نعم، استيراد واستبدال
+            Yes, Import & Replace
           </button>
         </div>
       </div>
     </div>
+    <!-- Floating Scroll to Top Button -->
+    <button
+      v-show="showScrollToTop"
+      @click="scrollToTop"
+      aria-label="Scroll to top"
+      class="fixed bottom-24 right-6 z-[60] w-12 h-12 rounded-full bg-blue-400 hover:bg-black text-white shadow-lg hover:shadow-xl hover:scale-110 transition-all duration-200 flex items-center justify-center backdrop-blur-sm"
+    >
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 15l7-7 7 7"/>
+      </svg>
+    </button>
   </div>
 </template>
 <style scoped>
