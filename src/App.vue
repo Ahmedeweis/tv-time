@@ -398,11 +398,27 @@ const groupMoviesBySmartRanges = (movies: [MediaCache, UserWatchlistItem][]) => 
 // Grouped and sorted movies for UI
 const groupedWatchedMovies = computed(() => groupMoviesBySmartRanges(watchedReleased.value));
 const groupedUnwatchedMovies = computed(() => groupMoviesBySmartRanges(unwatchedReleased.value));
+// Helper to get date for any media (first_air_date for TV, release_date for movies)
+const getMediaDate = (media: MediaCache): string | null => {
+  if (media.media_type === 'tv') {
+    try {
+      const data = JSON.parse(media.synopsis_cached_json_data || '{}');
+      if (data.first_air_date) return data.first_air_date;
+    } catch { /* ignore */ }
+  }
+  return media.release_date;
+};
 const showsWatchNext = computed(() => {
   return releasedWatchlist.value.filter(m => m[0].media_type === 'tv' && (m[1].watched_episode_count || 0) > 0);
 });
 const showsHaventStarted = computed(() => {
-  return releasedWatchlist.value.filter(m => m[0].media_type === 'tv' && (m[1].watched_episode_count || 0) === 0);
+  const shows = releasedWatchlist.value.filter(m => m[0].media_type === 'tv' && (m[1].watched_episode_count || 0) === 0);
+  // Sort: Newest first (descending by first_air_date)
+  return [...shows].sort((a, b) => {
+    const dateA = getMediaDate(a[0]) ? new Date(getMediaDate(a[0])!).getTime() : 0;
+    const dateB = getMediaDate(b[0]) ? new Date(getMediaDate(b[0])!).getTime() : 0;
+    return dateB - dateA;
+  });
 });
 const showsUpcoming = computed(() => {
   return upcomingWatchlist.value.filter(m => m[0].media_type === 'tv');
@@ -455,12 +471,33 @@ const getTvProgressPercent = (media: MediaCache, watchedCount?: number): number 
 // Done TV shows: in watchlist + has watched episodes + no next episode remaining
 const showsDone = computed(() => {
   const nextIds = new Set(nextEpisodesToWatch.value.map((ep: any) => ep.media_id));
-  return releasedWatchlist.value.filter(([media, wl]) => {
+  const shows = releasedWatchlist.value.filter(([media, wl]) => {
     if (media.media_type !== 'tv') return false;
     const watchedCount = wl.watched_episode_count ?? 0;
     if (watchedCount <= 0) return false;
     // Not in next-to-watch list means no more episodes to watch = done
     return !nextIds.has(media.media_id);
+  });
+  // Sort: Newest first (descending by first_air_date)
+  return [...shows].sort((a, b) => {
+    const dateA = getMediaDate(a[0]) ? new Date(getMediaDate(a[0])!).getTime() : 0;
+    const dateB = getMediaDate(b[0]) ? new Date(getMediaDate(b[0])!).getTime() : 0;
+    return dateB - dateA;
+  });
+});
+// Sorted next episodes for shows page sections
+const sortedWatchNextEpisodes = computed(() => {
+  return nextEpisodesToWatch.value.filter(ep => !ep.is_havent_started);
+});
+const sortedHaventStartedEpisodes = computed(() => {
+  const eps = nextEpisodesToWatch.value.filter(ep => ep.is_havent_started);
+  // Sort by show's first_air_date DESC (newest first)
+  return [...eps].sort((a: any, b: any) => {
+    const entryA = getWatchlistEntry(a.media_id);
+    const entryB = getWatchlistEntry(b.media_id);
+    const dateA = entryA ? (getMediaDate(entryA[0]) ? new Date(getMediaDate(entryA[0])!).getTime() : 0) : 0;
+    const dateB = entryB ? (getMediaDate(entryB[0]) ? new Date(getMediaDate(entryB[0])!).getTime() : 0) : 0;
+    return dateB - dateA;
   });
 });
 const profileEpisodesWatched = computed(() =>
@@ -1603,9 +1640,9 @@ onUnmounted(() => {
         <!-- Watch Next section -->
         <div class="mb-8 text-center">
           <h2 class="text-sm font-bold bg-gray-400 text-white rounded-full px-4 py-1 inline-block mb-4 mx-auto block w-max">WATCH LIST</h2>
-          <div v-if="nextEpisodesToWatch.filter(ep => !ep.is_havent_started).length > 0" class="grid grid-cols-10 gap-2">
+          <div v-if="sortedWatchNextEpisodes.length > 0" class="grid grid-cols-10 gap-2">
             <div
-              v-for="ep in nextEpisodesToWatch.filter(ep => !ep.is_havent_started)"
+              v-for="ep in sortedWatchNextEpisodes"
               :key="`${ep.media_id}-${ep.season_number}-${ep.episode_number}`"
               class="flex flex-col items-center cursor-pointer relative"
               @click="openMediaDetails({ id: ep.media_id, media_type: 'tv', title: ep.title, poster_path: ep.poster_path }, 'tv')"
@@ -1642,9 +1679,9 @@ onUnmounted(() => {
         <!-- Haven't Started section -->
         <div class="text-center">
           <h2 class="text-sm font-bold bg-gray-400 text-white rounded-full px-4 py-1 inline-block mb-4 mx-auto block w-max">HAVEN'T STARTED</h2>
-          <div v-if="nextEpisodesToWatch.filter(ep => ep.is_havent_started).length > 0" class="grid grid-cols-10 gap-2">
+          <div v-if="sortedHaventStartedEpisodes.length > 0" class="grid grid-cols-10 gap-2">
             <div
-              v-for="ep in nextEpisodesToWatch.filter(ep => ep.is_havent_started)"
+              v-for="ep in sortedHaventStartedEpisodes"
               :key="ep.media_id"
               class="flex flex-col items-center cursor-pointer relative"
               @click="openMediaDetails({ id: ep.media_id, media_type: 'tv', title: ep.title, poster_path: ep.poster_path }, 'tv')"
@@ -2077,7 +2114,13 @@ onUnmounted(() => {
               {{ selectedMedia.title || selectedMedia.name }}
             </h1>
             <p class="text-white/90 text-lg mb-2">
-              {{ selectedMedia.runtime ? `${Math.floor(selectedMedia.runtime / 60)}h ${selectedMedia.runtime % 60}m` : '2h 49m' }} • {{ selectedMedia.genres?.map(g => g.name).join(', ') || 'Action, Adventure, Thriller' }}
+              <template v-if="selectedMedia.media_type === 'movie'">
+                {{ selectedMedia.runtime ? `${Math.floor(selectedMedia.runtime / 60)}h ${selectedMedia.runtime % 60}m` : '2h 49m' }}
+              </template>
+              <template v-else>
+                {{ (selectedMedia.number_of_seasons && selectedMedia.number_of_seasons > 0) ? (selectedMedia.number_of_seasons === 1 ? '1 Season' : `${selectedMedia.number_of_seasons} Seasons`) : '1 Season' }}
+              </template>
+              • {{ selectedMedia.genres?.map(g => g.name).join(', ') || 'Action, Adventure, Thriller' }}
             </p>
           </div>
         </div>
