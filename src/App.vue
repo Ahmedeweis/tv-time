@@ -144,6 +144,30 @@ const formatWatchDuration = (totalMinutes: number): string => {
   if (minutes > 0) parts.push(`${minutes} m`);
   return parts.join(' • ');
 };
+// Helper to get structured time breakdown (months, days, hours)
+const getTimeBreakdown = (totalMinutes: number): { months: number; days: number; hours: number } => {
+  if (totalMinutes <= 0) return { months: 0, days: 0, hours: 0 };
+  const minsPerHour = 60;
+  const minsPerDay = 24 * minsPerHour;
+  const minsPerMonth = 30 * minsPerDay;
+  const months = Math.floor(totalMinutes / minsPerMonth);
+  let remaining = totalMinutes - (months * minsPerMonth);
+  const days = Math.floor(remaining / minsPerDay);
+  remaining = remaining - (days * minsPerDay);
+  const hours = Math.floor(remaining / minsPerHour);
+  return { months, days, hours };
+};
+// Format number with K suffix (e.g., 1500 -> 1.5K)
+const formatNumberShort = (num: number): string => {
+  if (num >= 1000) {
+    return (num / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+  }
+  return num.toString();
+};
+// Format number with commas for exact count (e.g., 1650 -> 1,650)
+const formatNumberExact = (num: number): string => {
+  return num.toLocaleString('en-US');
+};
 const userLists = ref<UserList[]>([]);
 const selectedList = ref<UserList | null>(null);
 const selectedListItems = ref<ListItem[]>([]);
@@ -2572,71 +2596,121 @@ onUnmounted(() => {
       <div class="px-6 pb-8 space-y-8">
         <!-- Stats -->
         <section>
-          <div class="flex items-center justify-between mb-3">
-            <h2 class="text-xl font-bold">Stats</h2>
+          <div class="flex items-center justify-between mb-6">
+            <h2 class="text-2xl font-bold text-white">Stats</h2>
           </div>
-          <div class="grid grid-cols-2 gap-3">
-            <!-- Total Watch Time Card (full width) -->
-            <div class="col-span-2 border border-gray-200 rounded-lg p-4 bg-white">
-              <div class="flex items-center gap-2 mb-3 text-sm text-gray-600">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <circle cx="12" cy="12" r="9" stroke-width="2"/>
-                  <polyline points="12 7 12 12 16 14" stroke-width="2" stroke-linecap="round"/>
-                </svg>
-                <span>Total Watch Time</span>
+          <!-- Top Row: 4 Cards -->
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+            <!-- Card 1: TV TIME -->
+            <div class="relative bg-white text-neutral-900 shadow-md rounded-xl p-5 overflow-hidden">
+              <div class="absolute top-0 left-0 right-0 h-0.5 bg-yellow-400"></div>
+              <div class="flex items-center gap-2 mb-6">
+                <span class="w-2 h-2 rounded-full bg-yellow-400 inline-block"></span>
+                <h3 class="text-sm font-bold uppercase tracking-wider text-neutral-700">TV Time</h3>
               </div>
-              <p class="text-2xl font-bold mb-3">{{ formatWatchDuration(stats?.total_watch_time_minutes || 0) }}</p>
-              <div class="flex items-center gap-3 text-xs text-gray-500">
-                <div class="flex items-center gap-1">
-                  <span class="w-2 h-2 rounded-full bg-red-500 inline-block"></span>
-                  <span>Movies: {{ formatWatchDuration(stats?.total_movie_watch_time_minutes || 0) }}</span>
+              <div class="grid grid-cols-3 gap-2 mb-3">
+                <div class="text-center">
+                  <p class="text-4xl font-black text-neutral-900 leading-none">
+                    {{ getTimeBreakdown(stats?.total_tv_watch_time_minutes || 0).months }}
+                  </p>
+                  <p class="text-xs text-neutral-500 mt-2 font-semibold">Months</p>
                 </div>
-                <div class="flex items-center gap-1">
-                  <span class="w-2 h-2 rounded-full bg-green-500 inline-block"></span>
-                  <span>TV: {{ formatWatchDuration(stats?.total_tv_watch_time_minutes || 0) }}</span>
+                <div class="text-center border-x border-neutral-200">
+                  <p class="text-4xl font-black text-neutral-900 leading-none">
+                    {{ getTimeBreakdown(stats?.total_tv_watch_time_minutes || 0).days }}
+                  </p>
+                  <p class="text-xs text-neutral-500 mt-2 font-semibold">Days</p>
+                </div>
+                <div class="text-center">
+                  <p class="text-4xl font-black text-neutral-900 leading-none">
+                    {{ getTimeBreakdown(stats?.total_tv_watch_time_minutes || 0).hours }}
+                  </p>
+                  <p class="text-xs text-neutral-500 mt-2 font-semibold">Hours</p>
                 </div>
               </div>
             </div>
-            <div class="border border-gray-200 rounded-lg p-3 bg-white">
-              <div class="flex items-center gap-2 mb-3 text-sm text-gray-600">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <rect x="2" y="7" width="20" height="15" rx="2" stroke-width="2"/>
-                </svg>
-                <span>Movies in Watchlist</span>
+            <!-- Card 2: EPISODES WATCHED -->
+            <div class="relative bg-white text-neutral-900 shadow-md rounded-xl p-5 overflow-hidden">
+              <div class="absolute top-0 left-0 right-0 h-0.5 bg-yellow-400"></div>
+              <div class="flex items-center gap-2 mb-6">
+                <span class="w-2 h-2 rounded-full bg-yellow-400 inline-block"></span>
+                <h3 class="text-sm font-bold uppercase tracking-wider text-neutral-700">Episodes Watched</h3>
               </div>
-              <p class="text-3xl font-bold">{{ stats?.total_watchlist_movies || 0 }}</p>
+              <div class="flex items-end justify-start">
+                <p class="text-6xl font-black text-neutral-900 leading-none">
+                  {{ formatNumberExact(stats?.total_watched_episodes || 0) }}
+                </p>
+              </div>
             </div>
-            <div class="border border-gray-200 rounded-lg p-3 bg-white">
-              <div class="flex items-center gap-2 mb-3 text-sm text-gray-600">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <rect x="2" y="7" width="20" height="15" rx="2" stroke-width="2"/>
-                  <path d="M17 7V5a2 2 0 0 0-2-2H9a2 2 0 0 0-2 2v2" stroke-width="2"/>
-                </svg>
-                <span>Shows in Watchlist</span>
+            <!-- Card 3: MOVIE TIME -->
+            <div class="relative bg-white text-neutral-900 shadow-md rounded-xl p-5 overflow-hidden">
+              <div class="absolute top-0 left-0 right-0 h-0.5 bg-yellow-400"></div>
+              <div class="flex items-center gap-2 mb-6">
+                <span class="w-2 h-2 rounded-full bg-yellow-400 inline-block"></span>
+                <h3 class="text-sm font-bold uppercase tracking-wider text-neutral-700">Movie Time</h3>
               </div>
-              <p class="text-3xl font-bold">{{ stats?.total_watchlist_shows || 0 }}</p>
+              <div class="grid grid-cols-3 gap-2 mb-3">
+                <div class="text-center">
+                  <p class="text-4xl font-black text-neutral-900 leading-none">
+                    {{ getTimeBreakdown(stats?.total_movie_watch_time_minutes || 0).months }}
+                  </p>
+                  <p class="text-xs text-neutral-500 mt-2 font-semibold">Months</p>
+                </div>
+                <div class="text-center border-x border-neutral-200">
+                  <p class="text-4xl font-black text-neutral-900 leading-none">
+                    {{ getTimeBreakdown(stats?.total_movie_watch_time_minutes || 0).days }}
+                  </p>
+                  <p class="text-xs text-neutral-500 mt-2 font-semibold">Days</p>
+                </div>
+                <div class="text-center">
+                  <p class="text-4xl font-black text-neutral-900 leading-none">
+                    {{ getTimeBreakdown(stats?.total_movie_watch_time_minutes || 0).hours }}
+                  </p>
+                  <p class="text-xs text-neutral-500 mt-2 font-semibold">Hours</p>
+                </div>
+              </div>
             </div>
-            <div class="border border-gray-200 rounded-lg p-3 bg-white">
-              <div class="flex items-center gap-2 mb-3 text-sm text-gray-600">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <rect x="3" y="4" width="18" height="18" rx="2" stroke-width="2"/>
-                  <path d="M16 2v4M8 2v4M3 10h18" stroke-width="2"/>
-                  <path d="M9 14l2 2 4-4" stroke-width="2"/>
-                </svg>
-                <span class="truncate">Movies Watched</span>
+            <!-- Card 4: MOVIES WATCHED -->
+            <div class="relative bg-white text-neutral-900 shadow-md rounded-xl p-5 overflow-hidden">
+              <div class="absolute top-0 left-0 right-0 h-0.5 bg-yellow-400"></div>
+              <div class="flex items-center gap-2 mb-6">
+                <span class="w-2 h-2 rounded-full bg-yellow-400 inline-block"></span>
+                <h3 class="text-sm font-bold uppercase tracking-wider text-neutral-700">Movies Watched</h3>
               </div>
-              <p class="text-3xl font-bold">{{ stats?.total_watched_movies || 0 }}</p>
+              <div class="flex items-end justify-start">
+                <p class="text-6xl font-black text-neutral-900 leading-none">
+                  {{ formatNumberExact(stats?.total_watched_movies || 0) }}
+                </p>
+              </div>
             </div>
-            <div class="border border-gray-200 rounded-lg p-3 bg-white">
-              <div class="flex items-center gap-2 mb-3 text-sm text-gray-600">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <rect x="3" y="4" width="18" height="18" rx="2" stroke-width="2"/>
-                  <path d="M16 2v4M8 2v4M3 10h18" stroke-width="2"/>
-                  <path d="M9 14l2 2 4-4" stroke-width="2"/>
-                </svg>
-                <span class="truncate">Episodes Watched</span>
+          </div>
+          <!-- Bottom Row: 2 Cards -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Card 5: MOVIES IN WATCHLIST -->
+            <div class="relative bg-white text-neutral-900 shadow-md rounded-xl p-5 overflow-hidden">
+              <div class="absolute top-0 left-0 right-0 h-0.5 bg-yellow-400"></div>
+              <div class="flex items-center gap-2 mb-6">
+                <span class="w-2 h-2 rounded-full bg-yellow-400 inline-block"></span>
+                <h3 class="text-sm font-bold uppercase tracking-wider text-neutral-700">Movies in Watchlist</h3>
               </div>
-              <p class="text-3xl font-bold">{{ stats?.total_watched_episodes || 0 }}</p>
+              <div class="flex items-end justify-start">
+                <p class="text-6xl font-black text-neutral-900 leading-none">
+                  {{ formatNumberExact(stats?.total_watchlist_movies || 0) }}
+                </p>
+              </div>
+            </div>
+            <!-- Card 6: SHOWS IN WATCHLIST -->
+            <div class="relative bg-white text-neutral-900 shadow-md rounded-xl p-5 overflow-hidden">
+              <div class="absolute top-0 left-0 right-0 h-0.5 bg-yellow-400"></div>
+              <div class="flex items-center gap-2 mb-6">
+                <span class="w-2 h-2 rounded-full bg-yellow-400 inline-block"></span>
+                <h3 class="text-sm font-bold uppercase tracking-wider text-neutral-700">Shows in Watchlist</h3>
+              </div>
+              <div class="flex items-end justify-start">
+                <p class="text-6xl font-black text-neutral-900 leading-none">
+                  {{ formatNumberExact(stats?.total_watchlist_shows || 0) }}
+                </p>
+              </div>
             </div>
           </div>
         </section>
