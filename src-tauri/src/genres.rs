@@ -155,13 +155,30 @@ pub async fn get_library_genres(state: State<'_, AppState>) -> Result<Vec<GenreS
     Ok(out)
 }
 
-/// Every library title of one genre, newest release first
+/// Every library title of one genre, newest release first.
+/// `exclude_listed`: leave out titles that are already in any of the user's lists
+/// (used for list suggestions, so a title filed in one list is not suggested for another).
 #[tauri::command]
-pub async fn get_library_by_genre(genre: String, state: State<'_, AppState>) -> Result<Vec<ListItem>, String> {
+pub async fn get_library_by_genre(
+    genre: String,
+    exclude_listed: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<Vec<ListItem>, String> {
     let conn = state.db.lock().await;
+    let listed: std::collections::HashSet<i64> = if exclude_listed.unwrap_or(false) {
+        let mut stmt = conn.prepare("SELECT DISTINCT media_id FROM list_items").map_err(|e| e.to_string())?;
+        let ids = stmt
+            .query_map([], |r| r.get::<_, i64>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        ids
+    } else {
+        Default::default()
+    };
     Ok(library_rows(&conn)?
         .into_iter()
-        .filter(|r| r.genres.contains(genre.as_str()))
+        .filter(|r| r.genres.contains(genre.as_str()) && !listed.contains(&r.item.media_id))
         .map(|r| r.item)
         .collect())
 }

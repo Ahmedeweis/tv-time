@@ -28,7 +28,8 @@ const listGenre = computed(() => selectedList.value?.genre || '');
 const loadGenreItems = async () => {
   if (!listGenre.value) { genreItems.value = []; return; }
   try {
-    genreItems.value = (await invoke('get_library_by_genre', { genre: listGenre.value })) as LibItem[];
+    // Titles already filed in any list are not suggested again
+    genreItems.value = (await invoke('get_library_by_genre', { genre: listGenre.value, excludeListed: true })) as LibItem[];
   } catch (e) {
     console.error('Load genre items failed:', e);
   }
@@ -83,6 +84,11 @@ const changeGenre = async (event: Event) => {
   } catch (e) {
     console.error('Set list genre failed:', e);
   }
+};
+// Removing a title may make it a suggestion again (if it is in no other list)
+const removeFromThisList = async (mediaId: number) => {
+  await removeMediaFromList(mediaId);
+  await loadGenreItems();
 };
 const addSuggestion = async (item: LibItem) => {
   if (!selectedList.value || addingIds.value.has(item.media_id)) return;
@@ -193,7 +199,7 @@ const isDimmed = (item: any) => downloadedFirst.value && !isItemDownloaded(item)
           />
           <PosterActions :media-id="item.media_id" :release-date="item.release_date" :media-type="item.media_type" :title="item.title" below />
           <button
-            @click.stop="removeMediaFromList(item.media_id)"
+            @click.stop="removeFromThisList(item.media_id)"
             class="absolute -top-2 -right-2 w-6 h-6 bg-red-500 text-white rounded-full flex items-center justify-center z-10"
           >
             <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
