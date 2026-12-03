@@ -4,7 +4,7 @@ import { useAppState } from '../composables/useAppState';
 import PosterActions from '../components/PosterActions.vue';
 import { genreAr } from '../genreNames';
 
-const { selectedGenre, goBackFromGenre, openMediaDetails, invoke, TMDB_IMG } = useAppState();
+const { selectedGenre, goBackFromGenre, openMediaDetails, isWatched, invoke, TMDB_IMG } = useAppState();
 
 interface GenreItem {
   media_id: number;
@@ -16,13 +16,40 @@ interface GenreItem {
 
 const items = ref<GenreItem[]>([]);
 const loading = ref(true);
-const typeFilter = ref<'all' | 'movie' | 'tv'>('all');
+// Both filters are remembered between visits
+const readPref = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
+  try {
+    const v = localStorage.getItem(key) as T | null;
+    return v && allowed.includes(v) ? v : fallback;
+  } catch { return fallback; }
+};
+const savePref = (key: string, value: string) => {
+  try { localStorage.setItem(key, value); } catch {}
+};
+
+type TypeFilter = 'all' | 'movie' | 'tv';
+type WatchFilter = 'all' | 'watched' | 'unwatched';
+const typeFilter = ref<TypeFilter>(readPref('genreView.type', ['all', 'movie', 'tv'] as const, 'all'));
+const watchFilter = ref<WatchFilter>(readPref('genreView.watch', ['all', 'watched', 'unwatched'] as const, 'all'));
+const setType = (f: TypeFilter) => { typeFilter.value = f; savePref('genreView.type', f); };
+const setWatch = (f: WatchFilter) => { watchFilter.value = f; savePref('genreView.watch', f); };
 
 const movies = computed(() => items.value.filter(i => i.media_type !== 'tv'));
 const shows = computed(() => items.value.filter(i => i.media_type === 'tv'));
-const visible = computed(() =>
+const typed = computed(() =>
   typeFilter.value === 'movie' ? movies.value : typeFilter.value === 'tv' ? shows.value : items.value
 );
+const watchedCount = computed(() => typed.value.filter(i => isWatched(i.media_id)).length);
+const watchFilters = computed(() => [
+  { key: 'all' as const, label: 'All', count: typed.value.length },
+  { key: 'watched' as const, label: 'Watched', count: watchedCount.value },
+  { key: 'unwatched' as const, label: 'Unwatched', count: typed.value.length - watchedCount.value },
+]);
+const visible = computed(() => {
+  if (watchFilter.value === 'all') return typed.value;
+  const wantWatched = watchFilter.value === 'watched';
+  return typed.value.filter(i => isWatched(i.media_id) === wantWatched);
+});
 
 onMounted(async () => {
   try {
@@ -46,11 +73,25 @@ onMounted(async () => {
         <h1 class="text-xl font-bold truncate">{{ genreAr(selectedGenre) }}</h1>
         <p class="text-xs text-gray-500">From your library · newest first</p>
       </div>
+      <div class="flex flex-wrap gap-2">
+      <div class="flex gap-1 p-1 bg-gray-100 rounded-full">
+        <button
+          v-for="f in watchFilters"
+          :key="f.key"
+          @click="setWatch(f.key)"
+          :class="[
+            'px-3 py-1 rounded-full text-sm font-semibold transition-colors',
+            watchFilter === f.key ? 'bg-white text-gray-900 shadow' : 'text-gray-500 hover:text-gray-800'
+          ]"
+        >
+          {{ f.label }} <span class="opacity-50">{{ f.count }}</span>
+        </button>
+      </div>
       <div class="flex gap-1">
         <button
           v-for="f in ([['all', 'All', items.length], ['movie', 'Movies', movies.length], ['tv', 'TV', shows.length]] as const)"
           :key="f[0]"
-          @click="typeFilter = f[0]"
+          @click="setType(f[0])"
           :class="[
             'px-3 py-1.5 rounded-full text-sm font-semibold',
             typeFilter === f[0] ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
@@ -58,6 +99,7 @@ onMounted(async () => {
         >
           {{ f[1] }} <span class="opacity-60">{{ f[2] }}</span>
         </button>
+      </div>
       </div>
     </div>
     <div class="px-3 md:px-6 py-4">
