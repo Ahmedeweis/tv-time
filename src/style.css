@@ -4,3 +4,20 @@
 body {
   @apply bg-gray-900 text-white;
 }
+
+/* Hide scrollbars on horizontal rows (moved from App.vue scoped style) */
+/* Poster quick actions (PosterActions.vue) that are off: hidden until the poster is hovered */
+.poster-action-idle {
+  opacity: 0;
+}
+:hover > .poster-action-idle,
+.poster-action-idle:focus-visible {
+  opacity: 1;
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

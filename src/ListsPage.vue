@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
+import { TMDB_IMG } from './tmdbImage';
 
 interface UserList {
   list_id: number;
@@ -180,7 +181,7 @@ onMounted(loadLists);
           <div class="grid grid-cols-3 gap-2 mt-4">
             <template v-for="item in listPreviewItems[list.list_id] || []" :key="item.media_id">
               <img
-                :src="item.poster_path ? `https://image.tmdb.org/t/p/w185${item.poster_path}` : 'https://via.placeholder.com/100x150?text=No+Image'"
+                :src="item.poster_path ? `${TMDB_IMG}w185${item.poster_path}` : 'https://via.placeholder.com/100x150?text=No+Image'"
                 :alt="item.title"
                 class="w-full aspect-[2/3] object-cover rounded-xl"
               />
@@ -214,7 +215,7 @@ onMounted(loadLists);
             class="flex items-center gap-4 bg-gray-50 border border-gray-200 rounded-3xl p-4"
           >
             <img
-              :src="item.poster_path ? `https://image.tmdb.org/t/p/w185${item.poster_path}` : 'https://via.placeholder.com/100x150?text=No+Image'"
+              :src="item.poster_path ? `${TMDB_IMG}w185${item.poster_path}` : 'https://via.placeholder.com/100x150?text=No+Image'"
               :alt="item.title"
               class="w-20 aspect-[2/3] object-cover rounded-xl"
             />

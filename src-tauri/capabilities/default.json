@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Core permissions for the main window (events are used for live Wi-Fi sync refresh)",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

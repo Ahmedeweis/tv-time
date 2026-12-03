@@ -13,6 +13,11 @@ allowlist = {}
 
 [package.metadata.tauri-winres]
 
+[lib]
+# Needed for Android/iOS builds (the desktop exe uses it too)
+name = "tv_time_clone_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -23,11 +28,24 @@ rusqlite = { version = "0.32.1", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 chrono = { version = "0.4", features = ["serde"] }
-reqwest = { version = "0.12", features = ["json"] }
+# rustls instead of OpenSSL so the same code builds for Android
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio = { version = "1", features = ["full"] }
 dirs = "5.0"
+
+# Native file dialogs exist on desktop only
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 rfd = "0.15"
 
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+
+# Faster dev builds: keep only line tables (much smaller target/ and quicker linking).
+[profile.dev]
+debug = "line-tables-only"
+incremental = true
+
+# Dependencies never change, so build them lightly once and keep them cached.
+[profile.dev.package."*"]
+debug = false
