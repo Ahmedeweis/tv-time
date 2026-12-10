@@ -60,11 +60,12 @@ struct TableSpec {
 }
 
 // Order matters: lists before their items when inserting.
-const SYNC_TABLES: [TableSpec; 6] = [
+const SYNC_TABLES: [TableSpec; 7] = [
     TableSpec { name: "user_lists", conflict: "sync_uuid" },
     TableSpec { name: "user_watchlist", conflict: "media_id" },
     TableSpec { name: "user_favorites", conflict: "media_id" },
     TableSpec { name: "user_downloads", conflict: "media_id" },
+    TableSpec { name: "favorite_people", conflict: "person_id" },
     TableSpec { name: "watched_episodes", conflict: "media_id, season_number, episode_number" },
     TableSpec { name: "list_items", conflict: "list_id, media_id" },
 ];
@@ -110,6 +111,7 @@ fn row_key(tbl: &str, d: &Map<String, Value>) -> Option<String> {
     match tbl {
         "user_lists" => field(d, "sync_uuid"),
         "list_items" => Some(format!("{}:{}", field(d, "list_uuid")?, field(d, "media_id")?)),
+        "favorite_people" => field(d, "person_id"),
         "watched_episodes" => Some(format!(
             "{}:{}:{}",
             field(d, "media_id")?,
@@ -294,6 +296,11 @@ fn delete_row(conn: &Connection, tbl: &str, key: &str) -> rusqlite::Result<()> {
                     "DELETE FROM watched_episodes WHERE media_id = ?1 AND season_number = ?2 AND episode_number = ?3",
                     params![p[0], p[1], p[2]],
                 )?;
+            }
+        }
+        "favorite_people" => {
+            if let Ok(p) = key.parse::<i64>() {
+                conn.execute("DELETE FROM favorite_people WHERE person_id = ?1", params![p])?;
             }
         }
         t if spec(t).is_some() => {
@@ -971,6 +978,23 @@ mod tests {
         a.execute("INSERT INTO user_favorites (media_id,added_at) VALUES (3,'y')", []).unwrap();
         sync(&mut a, &mut va, &mut b, &mut vb);
         assert_eq!(n(&b, "SELECT COUNT(*) FROM user_favorites"), 1);
+    }
+
+    #[test]
+    fn favorite_people_sync_and_delete() {
+        let (mut a, mut b) = (db(), db());
+        let (mut va, mut vb) = (PeerView::new(), PeerView::new());
+        a.execute("INSERT INTO favorite_people (person_id,name,profile_path,added_at) VALUES (287,'Brad Pitt','/p.jpg','t')", []).unwrap();
+        sync(&mut a, &mut va, &mut b, &mut vb);
+        assert_eq!(q(&b, "SELECT name FROM favorite_people WHERE person_id=287").as_deref(), Some("Brad Pitt"));
+        // the "reviewed up to here" mark travels too
+        a.execute("UPDATE favorite_people SET reviewed_at='r', reviewed_keys='[\"movie-1\"]' WHERE person_id=287", []).unwrap();
+        sync(&mut a, &mut va, &mut b, &mut vb);
+        assert_eq!(q(&b, "SELECT reviewed_keys FROM favorite_people WHERE person_id=287").as_deref(), Some("[\"movie-1\"]"));
+        b.execute("DELETE FROM favorite_people WHERE person_id=287", []).unwrap();
+        sync(&mut a, &mut va, &mut b, &mut vb);
+        assert_eq!(n(&a, "SELECT COUNT(*) FROM favorite_people"), 0);
+        assert_eq!(n(&b, "SELECT COUNT(*) FROM favorite_people"), 0);
     }
 
     #[test]

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { useAppState } from '../composables/useAppState';
-import { computed } from 'vue';
+import { computed, onMounted } from 'vue';
+import { useFavoritePeople } from '../composables/useFavoritePeople';
 import ScrollRow from '../components/ScrollRow.vue';
 import FavoriteBadge from '../components/FavoriteBadge.vue';
 import PosterActions from '../components/PosterActions.vue';
 import SyncSettings from '../components/SyncSettings.vue';
+import AppUpdate from '../components/AppUpdate.vue';
 
 const {
   downloadedMovies,
@@ -32,6 +34,7 @@ const {
   userLists,
   listPreviewItems,
   viewList,
+  openFavoritePeople,
   openCollection,
   handleExportBackup,
   startEditProfileName,
@@ -44,6 +47,23 @@ const {
 
 // Movie ids only (TMDB movie and tv ids can overlap)
 const favoriteMovieIds = computed(() => new Set(favoriteMovies.value.map(item => item.media_id)));
+
+// Favorite actors: first tile in the Lists row
+const {
+  people: favoritePeople,
+  load: loadFavoritePeople,
+  reset: resetActorsSearch,
+  totalWithNew: actorsWithNew,
+  checkUpdates: checkActorUpdates,
+} = useFavoritePeople();
+onMounted(async () => {
+  await loadFavoritePeople();
+  checkActorUpdates();
+});
+const openActors = () => {
+  resetActorsSearch();
+  openFavoritePeople();
+};
 </script>
 <template>
   <div
@@ -344,6 +364,8 @@ const favoriteMovieIds = computed(() => new Set(favoriteMovies.value.map(item =>
       </section>
       <!-- Wi-Fi sync between devices -->
       <SyncSettings />
+      <!-- App updates from GitHub Releases -->
+      <AppUpdate />
       <!-- Shows (completed) -->
       <!-- Lists -->
       <section class="w-full p-4 bg-white border border-gray-200 rounded-3xl shadow-sm">
@@ -359,8 +381,38 @@ const favoriteMovieIds = computed(() => new Set(favoriteMovies.value.map(item =>
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
           </svg>
         </button>
-        <!-- One tile per list, cover = first item's poster -->
-        <div v-if="userLists.length > 0" class="mt-4 flex gap-3 overflow-x-auto scrollbar-hide pb-1">
+        <!-- Actors tile first, then one tile per list (cover = first item's poster) -->
+        <div class="mt-4 flex gap-3 overflow-x-auto scrollbar-hide pb-1">
+          <button
+            @click="openActors"
+            class="relative flex-shrink-0 w-24 text-left cursor-pointer group"
+          >
+            <!-- Some reviewed actors have new titles -->
+            <span
+              v-if="actorsWithNew > 0"
+              class="absolute top-1 left-1 z-10 h-6 px-1.5 flex items-center rounded-full bg-yellow-400 text-black text-xs font-bold shadow ring-2 ring-white animate-pulse"
+              :title="`${actorsWithNew} ${actorsWithNew === 1 ? 'actor has' : 'actors have'} new titles`"
+            >
+              {{ actorsWithNew }} new
+            </span>
+            <img
+              v-if="favoritePeople[0]?.profile_path"
+              :src="`${TMDB_IMG}w185${favoritePeople[0].profile_path}`"
+              alt="Actors"
+              class="w-full aspect-[2/3] object-cover rounded-md bg-gray-200 group-hover:opacity-90 transition-opacity"
+            />
+            <div
+              v-else
+              class="w-full aspect-[2/3] rounded-md bg-gray-100 border border-dashed border-gray-300 flex flex-col items-center justify-center gap-1 text-gray-400 text-xs"
+            >
+              <svg class="w-8 h-8" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M12 12a5 5 0 100-10 5 5 0 000 10zm0 2c-4.42 0-8 2.24-8 5v1h16v-1c0-2.76-3.58-5-8-5z"/>
+              </svg>
+              Add actors
+            </div>
+            <p class="mt-1 text-sm font-semibold text-gray-800 truncate group-hover:text-blue-600">Actors</p>
+            <p class="text-xs text-gray-500">{{ favoritePeople.length }} {{ favoritePeople.length === 1 ? 'actor' : 'actors' }}</p>
+          </button>
           <button
             v-for="list in userLists"
             :key="list.list_id"
@@ -382,12 +434,6 @@ const favoriteMovieIds = computed(() => new Set(favoriteMovies.value.map(item =>
             <p class="mt-1 text-sm font-semibold text-gray-800 truncate group-hover:text-blue-600">{{ list.name }}</p>
             <p class="text-xs text-gray-500">{{ list.item_count }} items</p>
           </button>
-        </div>
-        <div
-          v-else
-          class="mt-4 h-40 bg-gray-50 rounded-2xl border border-dashed border-gray-200 flex items-center justify-center text-gray-400 text-sm"
-        >
-          <span>No lists yet</span>
         </div>
       </section>
       <!-- Downloaded movies -->

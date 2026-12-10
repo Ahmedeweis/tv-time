@@ -157,6 +157,19 @@ pub fn init_db(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     // Lists can be linked to a genre (suggestions from the library)
     conn.execute("ALTER TABLE user_lists ADD COLUMN genre TEXT", []).ok();
+    // Favorite actors (TMDB people), separate from the title lists
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS favorite_people (
+            person_id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            profile_path TEXT,
+            added_at TEXT NOT NULL
+        )",
+        [],
+    )?;
+    // "Reviewed up to here" marker for each actor
+    conn.execute("ALTER TABLE favorite_people ADD COLUMN reviewed_at TEXT", []).ok();
+    conn.execute("ALTER TABLE favorite_people ADD COLUMN reviewed_keys TEXT", []).ok();
     init_sync_schema(conn)?;
     Ok(())
 }

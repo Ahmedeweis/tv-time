@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { useAppState } from '../composables/useAppState';
+import SelectionPosters from './SelectionPosters.vue';
+
+const postersOpen = ref(false);
 
 const {
   selectedMovies,
@@ -54,7 +57,9 @@ watch(() => selectedMovies.value.length, (count) => {
         </svg>
       </button>
       <button @click="clearMovieSelection" class="px-3 py-1 text-sm font-semibold rounded-lg hover:bg-white/10">Clear</button>
+      <button @click="postersOpen = true" class="px-3 py-1 text-sm font-semibold rounded-lg bg-white/10 hover:bg-white/20">Posters</button>
       <button @click="saveSelectionToFile" class="px-3 py-1 text-sm font-semibold rounded-lg bg-yellow-400 hover:bg-yellow-500 text-black">Save as text</button>
     </div>
   </div>
+  <SelectionPosters v-if="postersOpen && selectedMovies.length > 0" @close="postersOpen = false" />
 </template>

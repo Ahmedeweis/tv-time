@@ -104,6 +104,20 @@ pub async fn get_person_details(person_id: i64) -> Result<serde_json::Value, Str
     }
     response.json().await.map_err(|e| e.to_string())
 }
+// Tauri command: Search TMDB for people only (used by the favorite actors list)
+#[tauri::command]
+pub async fn search_people(query: String) -> Result<serde_json::Value, String> {
+    let url = reqwest::Url::parse_with_params(
+        &format!("{}/search/person", TMDB_BASE_URL),
+        &[("api_key", TMDB_API_KEY), ("query", query.as_str()), ("include_adult", "false")],
+    )
+    .map_err(|e| e.to_string())?;
+    let response = reqwest::get(url).await.map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("TMDB returned {}", response.status()));
+    }
+    response.json().await.map_err(|e| e.to_string())
+}
 // Tauri command: Open a Google search in the default browser
 #[tauri::command]
 pub async fn open_google_search(app: tauri::AppHandle, query: String) -> Result<(), String> {

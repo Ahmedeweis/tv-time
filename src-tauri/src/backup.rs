@@ -14,6 +14,14 @@ fn dialog_save(filter: &str, ext: &str, name: &str) -> Option<std::path::PathBuf
 fn dialog_open(filter: &str, ext: &str) -> Option<std::path::PathBuf> {
     rfd::FileDialog::new().add_filter(filter, &[ext]).pick_file()
 }
+#[cfg(desktop)]
+fn dialog_folder() -> Option<std::path::PathBuf> {
+    rfd::FileDialog::new().pick_folder()
+}
+#[cfg(mobile)]
+fn dialog_folder() -> Option<std::path::PathBuf> {
+    None
+}
 #[cfg(mobile)]
 fn dialog_save(_filter: &str, _ext: &str, _name: &str) -> Option<std::path::PathBuf> {
     None
@@ -35,6 +43,8 @@ pub async fn reset_database(state: State<'_, AppState>) -> Result<(), String> {
     conn.execute("DELETE FROM user_favorites", [])
         .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM user_downloads", [])
+        .map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM favorite_people", [])
         .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM watched_episodes", [])
         .map_err(|e| e.to_string())?;
@@ -93,6 +103,80 @@ pub async fn save_text_file(default_name: String, contents: String) -> Result<()
     let path = dialog_save("Text file", "txt", &default_name)
         .ok_or_else(|| "Save cancelled by user".to_string())?;
     std::fs::write(&path, contents).map_err(|e| e.to_string())
+}
+
+// Tauri command: Ask where to save, then write a PNG image sent as base64
+#[tauri::command]
+pub async fn save_image_file(default_name: String, data_base64: String) -> Result<(), String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64)
+        .map_err(|e| e.to_string())?;
+    let path = dialog_save("PNG image", "png", &default_name)
+        .ok_or_else(|| "Save cancelled by user".to_string())?;
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())
+}
+
+// A poster at full size, from the local image cache (downloaded from TMDB the first time)
+async fn poster_bytes(poster_path: &str) -> Result<Vec<u8>, String> {
+    let response = serve_tmdb_image(format!("/original{}", poster_path)).await;
+    if response.status().as_u16() != 200 {
+        return Err(format!("Couldn't get the poster ({})", response.status()));
+    }
+    Ok(response.body().clone())
+}
+
+// Characters Windows does not allow in file names
+fn safe_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed = cleaned.trim().trim_end_matches('.').trim();
+    if trimmed.is_empty() { "poster".to_string() } else { trimmed.to_string() }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PosterFile {
+    pub poster_path: String,
+    pub name: String,
+}
+
+// Tauri command: Save one movie poster, asking where
+#[tauri::command]
+pub async fn save_poster(poster_path: String, name: String) -> Result<(), String> {
+    let bytes = poster_bytes(&poster_path).await?;
+    let path = dialog_save("JPEG image", "jpg", &format!("{}.jpg", safe_file_name(&name)))
+        .ok_or_else(|| "Save cancelled by user".to_string())?;
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())
+}
+
+// Tauri command: Save every poster as its own file in a folder the user picks.
+// Returns how many were saved.
+#[tauri::command]
+pub async fn save_posters_to_folder(posters: Vec<PosterFile>) -> Result<usize, String> {
+    let folder = dialog_folder().ok_or_else(|| "Save cancelled by user".to_string())?;
+    let mut saved = 0;
+    for p in posters {
+        let bytes = match poster_bytes(&p.poster_path).await {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("poster skipped {}: {}", p.name, e);
+                continue;
+            }
+        };
+        // Never overwrite: "Name (2).jpg", "Name (3).jpg"...
+        let base = safe_file_name(&p.name);
+        let mut path = folder.join(format!("{}.jpg", base));
+        let mut n = 2;
+        while path.exists() {
+            path = folder.join(format!("{} ({}).jpg", base, n));
+            n += 1;
+        }
+        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        saved += 1;
+    }
+    Ok(saved)
 }
 
 // Tauri command: Import database backup

@@ -13,6 +13,8 @@ mod auto_backup;
 mod sync_schema;
 mod sync;
 mod genres;
+mod people;
+mod updater;
 
 /// Shared imports for every module (`use crate::prelude::*;`).
 #[allow(unused_imports)]
@@ -38,6 +40,7 @@ mod prelude {
     pub use crate::sync_schema::*;
     pub use crate::sync::*;
     pub use crate::genres::*;
+    pub use crate::people::*;
 }
 
 use prelude::*;
@@ -85,6 +88,7 @@ pub fn run() {
             tmdb::get_tmdb_recommendations,
             tmdb::get_tmdb_credits,
             tmdb::get_person_details,
+            tmdb::search_people,
             tmdb::open_google_search,
             tv::get_upcoming_movies,
             watchlist::add_media_to_watchlist,
@@ -115,6 +119,7 @@ pub fn run() {
             library::get_favorites,
             library::toggle_downloaded,
             library::get_downloaded_movies,
+            library::get_movie_posters,
             lists::create_list,
             lists::rename_list,
             lists::delete_list,
@@ -126,6 +131,9 @@ pub fn run() {
             backup::export_database,
             backup::import_database,
             backup::save_text_file,
+            backup::save_image_file,
+            backup::save_poster,
+            backup::save_posters_to_folder,
             auto_backup::get_backup_settings,
             auto_backup::save_backup_settings,
             sync::get_sync_status,
@@ -134,7 +142,14 @@ pub fn run() {
             genres::get_all_genres,
             genres::get_library_genres,
             genres::get_library_by_genre,
-            genres::set_list_genre
+            genres::set_list_genre,
+            people::get_favorite_people,
+            people::add_favorite_person,
+            people::remove_favorite_person,
+            people::mark_person_reviewed,
+            people::clear_person_review,
+            updater::check_for_update,
+            updater::open_update_download
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

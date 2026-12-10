@@ -22,6 +22,7 @@ fn tables() -> Vec<SyncTable> {
         SyncTable { table: "user_watchlist", key: "CAST({r}.media_id AS TEXT)", guard: "1" },
         SyncTable { table: "user_favorites", key: "CAST({r}.media_id AS TEXT)", guard: "1" },
         SyncTable { table: "user_downloads", key: "CAST({r}.media_id AS TEXT)", guard: "1" },
+        SyncTable { table: "favorite_people", key: "CAST({r}.person_id AS TEXT)", guard: "1" },
         SyncTable {
             table: "watched_episodes",
             key: "{r}.media_id || ':' || {r}.season_number || ':' || {r}.episode_number",

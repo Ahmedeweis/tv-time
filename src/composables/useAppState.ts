@@ -1537,6 +1537,8 @@ function createAppState() {
         const next = new Set(currentMediaInListIds.value);
         next.add(listId);
         currentMediaInListIds.value = next;
+        // Added: done, close the picker (removing keeps it open)
+        showAddToListModal.value = false;
       }
       await loadLists();
     } catch (error) {
@@ -1572,6 +1574,21 @@ function createAppState() {
     currentPage.value = 'lists';
     selectedGenre.value = null;
     restoreScrollPosition('lists');
+  };
+  // Favorite actors page (see ActorsView.vue), opened from the Lists page or the Profile's Lists row
+  let actorsReturnPage = 'lists';
+  const openFavoritePeople = () => {
+    actorsReturnPage = currentPage.value === 'profile' ? 'profile' : 'lists';
+    if (actorsReturnPage === 'profile' && profilePageContainerRef.value) {
+      scrollPositions.value['profile'] = profilePageContainerRef.value.scrollTop;
+    } else if (listsPageContainerRef.value) {
+      scrollPositions.value['lists'] = listsPageContainerRef.value.scrollTop;
+    }
+    currentPage.value = 'actors';
+  };
+  const goBackFromFavoritePeople = () => {
+    currentPage.value = actorsReturnPage;
+    restoreScrollPosition(actorsReturnPage);
   };
   const goBackToLists = () => {
     // Save list-view scroll position
@@ -1716,7 +1733,9 @@ function createAppState() {
         }
       } else if (currentPage.value !== 'home') {
         // From details go back to the page it was opened from; elsewhere go home
-        const previousPage = currentPage.value === 'details' ? detailsReturnPage.value : 'home';
+        const previousPage = currentPage.value === 'details'
+          ? detailsReturnPage.value
+          : currentPage.value === 'actors' ? actorsReturnPage : 'home';
         currentPage.value = previousPage;
         restoreScrollPosition(previousPage);
       }
@@ -2010,6 +2029,8 @@ function createAppState() {
     selectedGenre,
     openGenre,
     goBackFromGenre,
+    openFavoritePeople,
+    goBackFromFavoritePeople,
     loadUserProfile,
     persistUserProfile,
     startEditProfileName,

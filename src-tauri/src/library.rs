@@ -140,3 +140,40 @@ pub async fn get_downloaded_movies(state: State<'_, AppState>) -> Result<Vec<Med
     rows.collect::<rusqlite::Result<Vec<MediaCache>>>()
         .map_err(|e| e.to_string())
 }
+
+// Tauri command: Poster paths for selected movies (from the cache, else from TMDB)
+#[tauri::command]
+pub async fn get_movie_posters(
+    media_ids: Vec<i64>,
+    state: State<'_, AppState>,
+) -> Result<std::collections::HashMap<i64, Option<String>>, String> {
+    let mut out = std::collections::HashMap::new();
+    let mut missing = Vec::new();
+    {
+        let conn = state.db.lock().await;
+        for id in &media_ids {
+            let cached: Option<Option<String>> = conn
+                .query_row(
+                    "SELECT poster_path FROM media_cache WHERE media_id = ?1 AND media_type = 'movie'",
+                    params![id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            match cached {
+                Some(Some(path)) => {
+                    out.insert(*id, Some(path));
+                }
+                _ => missing.push(*id),
+            }
+        }
+    }
+    for id in missing {
+        let poster = fetch_media_details_from_tmdb(id, "movie")
+            .await
+            .ok()
+            .and_then(|json| json.get("poster_path").and_then(|p| p.as_str()).map(|s| s.to_string()));
+        out.insert(id, poster);
+    }
+    Ok(out)
+}
